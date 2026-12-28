@@ -1,4 +1,9 @@
+clc; clear; close all;
 
+scriptDir = fileparts(mfilename('fullpath'));
+if isempty(scriptDir), scriptDir = pwd; end
+outputDir = fullfile(scriptDir, 'outputs');
+load(fullfile(outputDir, 'mri_dataset_split.mat'), 'trainTable', 'testTable');
 %% MATHEMATICAL CLASSIFICATION MODEL
 
 % Extract features from testing dataset
@@ -16,26 +21,32 @@ end
 w1 = 0.4;
 w2 = 0.6;
 
-% Classification threshold
-T = 0.25;
+% Calculate classification threshold from training data
+S_train = w1 .* trainTable.MeanIntensity + w2 .* trainTable.StdIntensity;
+meanTumor_train   = mean(S_train(trainTable.Label == 1));
+meanNoTumor_train = mean(S_train(trainTable.Label == 0));
 
-% Calculate mathematical classification score
+% Optimal midpoint threshold
+T = 0.5 * (meanTumor_train + meanNoTumor_train);
+tumorIsLower = (meanTumor_train < meanNoTumor_train);
+
+fprintf('Training Mean Score -> Tumor: %.4f | Non-Tumor: %.4f | Threshold T: %.4f\n', ...
+    meanTumor_train, meanNoTumor_train, T);
+
+% Calculate mathematical classification score on test data
 S = w1 .* mu + w2 .* sigma;
 
 % Initialize predicted class
-predicted = zeros(N,1);
+predicted = zeros(N, 1);
 
-% Classify MRI samples
+% Classify MRI samples using data-driven direction
 for i = 1:N
-
-    if S(i) >= T
-        predicted(i) = 1;  % Tumor
+    if tumorIsLower
+        predicted(i) = double(S(i) <= T);  % Lower score = Tumor (1)
     else
-        predicted(i) = 0;  % No Tumor
+        predicted(i) = double(S(i) >= T);  % Higher score = Tumor (1)
     end
-
 end
-
 %% SYMBOLIC MATHEMATICAL MODELLING
 
 syms M_sym SD_sym
@@ -44,7 +55,7 @@ syms M_sym SD_sym
 S_sym = (2/5)*M_sym + (3/5)*SD_sym;
 
 % Threshold
-T_sym = sym(1)/4;
+T_sym = sym(round(T, 4));
 
 % Decision boundary
 decision_boundary = solve(S_sym == T_sym, SD_sym);
@@ -164,3 +175,6 @@ writetable(Results, ...
     fullfile(outputDir,'classification_results.csv'));
 
 disp('Mathematical classification completed successfully.');
+save(fullfile(outputDir,'classification_results.mat'), ...
+    'mu','sigma','actual','predicted','S', ...
+    'w1','w2','T','tumorIsLower','Results');
